@@ -18,7 +18,7 @@ import type { Ctx, Entry, Kind, Lister, Mode, Prefs } from './paths'
 import { DEFAULT_CLICKS, pathOfFileHref, pressPlan } from './press'
 import type { Clicks } from './press'
 import { shaLinks } from './shas'
-import { findUrls } from './urls'
+import { MAX_SCAN, findUrls } from './urls'
 
 const NAME = 'clickable-links'
 /** What `/clickable-links paths <word>` sets the path mode to. */
@@ -184,6 +184,10 @@ async function press($: EngineInterface, href: string): Promise<void> {
 // A link target that needs <...>: matches "https://w.org/Foo_(bar)"; rejects "https://a.dev/x".
 // Tester: https://regex101.com/?regex=%5B%28%29%5Cs%3C%3E%5D&flags=&testString=https%3A%2F%2Fw.org%2FFoo_%28bar%29%0Ahttps%3A%2F%2Fa.dev%2Fx
 const NEEDS_BRACKETS = /[()\s<>]/
+/** Links a native `Link` may carry; file links ride a Markdown row instead (https only).
+ * Tester: https://regex101.com/?regex=%5Ehttps%3F%3A%5C%2F%5C%2F&testString=https%3A%2F%2Fa.dev%0Afile%3A%2F%2F%2Fh%2Fme%2Fa
+ * Matches "https://a.dev"; rejects "file:///h/me/a". */
+const WEB = /^https?:\/\//
 
 /** A markdown link whose label and target cannot break out of it; the label escaped as path-links
  * escapes its own (`\`, backticks, `*`, `_`, `[`, `]`, `<`, `>`, `~` stay literal). */
@@ -215,16 +219,21 @@ async function linkRows(
       </Box>
     ) as RenderElement
   }
+  // A native Link takes https only and one bad href refuses the whole drawing, so file links
+  // ride a Markdown row of their own, where the surface follows file:// itself.
+  const web = shown.filter(l => WEB.test(l.href))
+  const files = shown.filter(l => !WEB.test(l.href))
   return (
     <Box flexDirection="column">
       {row}
       <Box key={key} flexDirection="column">
-        {shown.map(l => (
+        {web.map(l => (
           <Text key={l.href}>
             <Text dimColor>{'  ↗ '}</Text>
             <Link href={l.href} label={l.label} />
           </Text>
         ))}
+        {files.length > 0 ? <Markdown key={`${key}-files`} text={files.map(l => `↗ ${mdLink(l.label, l.href)}`).join('  \n')} /> : null}
         {more}
       </Box>
     </Box>
@@ -374,12 +383,25 @@ export const register: Register = (on, options) => {
     ) as RenderElement
   })
 
-  // URLs in any tool's result, listed under it (the fold may hide them).
+  // URLs and existing paths in any tool's result, listed under it (the fold may hide them).
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     const row = await next(e)
     try {
-      const hrefs = findUrls(outputTexts(e.props.output))
-      return hrefs.length === 0 ? row : await linkRows($, e, row, hrefs.map(href => ({ href, label: href })), `${NAME}-urls`)
+      const texts = outputTexts(e.props.output)
+      const links = findUrls(texts).map(href => ({ href, label: href }))
+      if (prefs.mode !== 'off') {
+        const ctx = await ctxOf($)
+        const now = await $.clock.now()
+        const scanned = texts.map(t => t.slice(0, MAX_SCAN))
+        await lookUp($, [...new Set(scanned.flatMap(t => probes(t, ctx, prefs)))], now, ctx)
+        // Only links this stage made from a verified path; a file:// link the tool wrote itself stays the surface's own.
+        const made = scanned.flatMap(t => {
+          const written = new Set(fileHrefs(t))
+          return fileHrefs(rewrite(t, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined)).filter(h => !written.has(h))
+        })
+        links.push(...[...new Set(made)].map(h => ({ href: h, label: pathOfFileHref(h) ?? h })))
+      }
+      return links.length === 0 ? row : await linkRows($, e, row, links, `${NAME}-urls`)
     } catch {
       return row
     }

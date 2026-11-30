@@ -411,3 +411,77 @@ test('a tool-row label keeps markdown characters literal', async ($, on) => {
   const [md] = await markdowns(ui)
   expect(md?.text).toBe('↗ [https://a.dev/foo\\_bar\\_baz](https://a.dev/foo_bar_baz)')
 })
+
+// Tool output: paths that exist there are listed under the row as file links, capped like the URL rows.
+const pathRow = ($: Engine, stdout: string, id: string) =>
+  $.ui.mount({
+    plugin: OUR_KEY,
+    component: 'ToolResult',
+    requestId: id,
+    props: { tool_use_id: id, tool: 'Bash', output: { stdout, stderr: '' }, isErrored: false },
+    surface: 'terminal',
+    viewport: VIEWPORT,
+  })
+const fileRow = async (ui: Drawn): Promise<Md | undefined> =>
+  (await markdowns(ui)).find(m => m.key === `${OUR_KEY}-urls-files`)
+
+test('paths that exist in a tool result are listed under it as file links', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await pathRow($, `wrote ${FILE} and https://a.dev/x.`, 't6')
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['https://a.dev/x'])
+  expect((await fileRow(ui))?.text).toBe(`↗ [${FILE}](file://${FILE})`)
+})
+
+test('in Apple Terminal the path rows under a tool result open on a plain click', async ($, on) => {
+  const world = engine(on, 'macos', APPLE)
+  await start($)
+  const ui = await pathRow($, `wrote ${FILE}`, 't7')
+  const md = (await markdowns(ui)).find(m => m.key === `${OUR_KEY}-urls`)
+  expect(md?.pressableLinks).toEqual([`file://${FILE}`])
+  await ui.press({ key: `${OUR_KEY}-urls`, link: { href: `file://${FILE}` } })
+  expect(world.runs).toEqual([['open', '-R', FILE]])
+})
+
+test('a tool result naming no existing path gets no file row', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await pathRow($, `read ${HOME}/gone.md`, 't8')
+  expect(await fileRow(ui)).toBeUndefined()
+})
+
+test('a file:// link already written in the tool output is not relinked', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await pathRow($, `open [x](file://${FILE})`, 't9')
+  expect(await fileRow(ui)).toBeUndefined()
+})
+
+test('a tool result naming many existing paths lists five rows and counts the rest', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const PATH_COUNT = 7
+  const ROW_CAP = 5
+  const many = Array.from({ length: PATH_COUNT }, (_, i) => `${HOME}/gen/file${i}.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  const ui = await pathRow($, many.join('\n'), 't10')
+  const md = await fileRow(ui)
+  expect(((md?.text ?? '') as string).split('\n').length).toBe(ROW_CAP)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain(`+${PATH_COUNT - ROW_CAP} more`)
+})
+
+test('with paths off a tool result gets no file rows', async ($, on) => {
+  engine(on)
+  await start($)
+  await $.command.run(typed('paths off'))
+  const ui = await pathRow($, `wrote ${FILE}`, 't11')
+  expect(await fileRow(ui)).toBeUndefined()
+})
+
+test('a plain click on a prompt path row reveals the file', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const ui = await prompt($, `read ${FILE} first`)
+  await ui.press({ key: `${OUR_KEY}-paths`, link: { href: `file://${FILE}` } })
+  expect(world.runs).toEqual([['open', '-R', FILE]])
+})
