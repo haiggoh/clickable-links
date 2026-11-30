@@ -19,7 +19,7 @@ const COLUMNS = 120
 const ROWS = 40
 const VIEWPORT = { columns: COLUMNS, rows: ROWS }
 
-type World = { files: Record<string, 'file' | 'dir'>; runs: string[][]; toasts: string[]; listDirs: Record<string, number> }
+type World = { files: Record<string, 'file' | 'dir'>; runs: string[][]; toasts: string[]; listDirs: Record<string, number>; failDirs: Record<string, boolean> }
 
 /** Children of a folder in the pretend file system, as `$.fs.list` names them. */
 function children(world: World, dir: string) {
@@ -36,7 +36,7 @@ function children(world: World, dir: string) {
 
 /** The engine beneath the plugin: draws a reply as a Markdown keyed ENGINE_KEY. */
 function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string | undefined = undefined): World {
-  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {} }
+  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {}, failDirs: {} }
   mock.clock(on)
   mock.store(on)
   on('ui.render', ($, e) => {
@@ -52,6 +52,7 @@ function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string 
   on('fs.stat', (_$, e) => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path } }))
   on('fs.list', (_$, e) => {
     world.listDirs[e.path] = (world.listDirs[e.path] ?? 0) + 1
+    if (world.failDirs[e.path]) throw new Error('stalled mount')
     return { value: children(world, e.path) }
   })
   on('process.run', (_$, e) => {
@@ -551,4 +552,31 @@ test('a prompt naming more paths than the probe cap still links them all', async
   many.forEach(p => { world.files[p] = 'file' })
   const ui = await prompt($, many.join('\n'))
   expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain(`+${PROBE_COUNT - ROW_CAP} more`)
+})
+
+test('a huge tool result still links its FIRST paths (the cache trim must not evict this batch)', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const PROBE_COUNT = 2100 // above MAX_CACHE (2000): a blind trim drops this batch's earliest entries
+  const many = Array.from({ length: PROBE_COUNT }, (_, i) => `${HOME}/gen/f${i}.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  const ui = await pathRow($, many.join('\n'), 't19')
+  // fileHrefs caps at 256, so the row count cannot show the eviction — the first path in the
+  // output must be among the rows, though.
+  expect((((await fileRow(ui))?.text ?? '') as string)).toContain(`${HOME}/gen/f0.txt`)
+})
+
+test('a listing that failed is not cached as missing: the next path under the folder still links', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const SLOW = `${HOME}/slow`
+  world.files[`${SLOW}/a.md`] = 'file'
+  world.files[`${SLOW}/b.md`] = 'file'
+  world.failDirs[SLOW] = true
+  await (await pathRow($, `${SLOW}/a.md`, 't17')).unmount()
+  world.failDirs[SLOW] = false
+  const ui = await pathRow($, `${SLOW}/b.md`, 't18')
+  expect((await fileRow(ui))?.text).toBe(`↗ [${SLOW}/b.md](file://${SLOW}/b.md)`)
+  const LIST_CALLS = 2 // the failed listing was not cached: the folder was listed again
+  expect(world.listDirs[SLOW]).toBe(LIST_CALLS)
 })

@@ -133,6 +133,7 @@ async function realRoot($: EngineInterface, root: string): Promise<string | null
   if (rootsReal.has(root)) return rootsReal.get(root) ?? null
   return inflight(inflightRoots, root, async () => {
     const st = await timed($, $.fs.stat(root, { resolve: true }))
+    if (st === undefined) return null // timed out: not cached, retried on the next drawing
     const real = st?.kind === 'dir' && st.realPath ? st.realPath : null
     rootsReal.set(root, real)
     return real
@@ -150,7 +151,9 @@ async function kindOf($: EngineInterface, abs: string, ctx: Ctx, now: number, fr
     if (!fresh && c && now - c.at <= LIST_MS) return c.entries
     return inflight(inflightLists, dir, async () => {
       const entries = await timed($, $.fs.list(dir))
-      listings.set(dir, { entries, at: now })
+      // A timed-out listing is NOT cached: cached as undefined it would mark the whole folder
+      // missing for LIST_MS, and a once-rendered tool row would never retry (validator, 2026-11-30).
+      if (entries !== undefined) listings.set(dir, { entries, at: now })
       return entries
     })
   }
@@ -169,11 +172,13 @@ async function lookUp($: EngineInterface, paths: string[], now: number, ctx: Ctx
     }),
   )
   if (listings.size > MAX_CACHE) listings.clear()
-  if (cache.size > MAX_CACHE) {
-    [...cache.keys()].slice(0, cache.size - MAX_CACHE).forEach(k => {
-      cache.delete(k)
-    })
-  }
+  // Evict oldest entries NOT written by this call: a once-rendered row probing thousands of paths
+  // must not have its own earliest entries trimmed before rewrite reads them (validator, 2026-11-30).
+  const wrote = new Set(stale)
+  const evict = [...cache.keys()].filter(k => !wrote.has(k))
+  evict.slice(0, Math.max(0, cache.size - MAX_CACHE)).forEach(k => {
+    cache.delete(k)
+  })
 }
 
 async function ctxOf($: EngineInterface): Promise<Ctx> {
