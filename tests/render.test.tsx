@@ -19,7 +19,7 @@ const COLUMNS = 120
 const ROWS = 40
 const VIEWPORT = { columns: COLUMNS, rows: ROWS }
 
-type World = { files: Record<string, 'file' | 'dir'>; runs: string[][]; toasts: string[] }
+type World = { files: Record<string, 'file' | 'dir'>; runs: string[][]; toasts: string[]; listDirs: Record<string, number> }
 
 /** Children of a folder in the pretend file system, as `$.fs.list` names them. */
 function children(world: World, dir: string) {
@@ -36,7 +36,7 @@ function children(world: World, dir: string) {
 
 /** The engine beneath the plugin: draws a reply as a Markdown keyed ENGINE_KEY. */
 function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string | undefined = undefined): World {
-  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [] }
+  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {} }
   mock.clock(on)
   mock.store(on)
   on('ui.render', ($, e) => {
@@ -50,7 +50,10 @@ function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string 
   on('env.get', (_$, e) => ({ value: ({ HOME, TERM_PROGRAM: terminal } as Record<string, string | undefined>)[e.name] }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('fs.stat', (_$, e) => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path } }))
-  on('fs.list', (_$, e) => ({ value: children(world, e.path) }))
+  on('fs.list', (_$, e) => {
+    world.listDirs[e.path] = (world.listDirs[e.path] ?? 0) + 1
+    return { value: children(world, e.path) }
+  })
   on('process.run', (_$, e) => {
     world.runs.push([...e.argv])
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -514,4 +517,38 @@ test('a bare file:// URL in the tool output is not turned into a row', async ($,
   await start($)
   const ui = await pathRow($, `see file://${FILE} here`, 't14')
   expect(await fileRow(ui)).toBeUndefined()
+})
+
+test('probing many paths under one folder lists the folder once, not once per path', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const PROBE_COUNT = 70
+  const many = Array.from({ length: PROBE_COUNT }, (_, i) => `${HOME}/gen/f${i}.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  await pathRow($, many.join('\n'), 't15')
+  expect(world.listDirs[`${HOME}/gen`]).toBe(1)
+})
+
+test('web links and file paths under a tool result are each capped, not crowded out', async ($, on) => {
+  engine(on)
+  await start($)
+  const URL_COUNT = 6
+  const ROW_CAP = 5
+  const FILE_COUNT = 2
+  const urls = Array.from({ length: URL_COUNT }, (_, i) => `https://a.dev/u${i}`)
+  const ui = await pathRow($, `${urls.join(' ')}\n${FILE} ${DIR}`, 't16')
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(urls.slice(0, ROW_CAP))
+  expect((((await fileRow(ui))?.text ?? '') as string).split('\n').length).toBe(FILE_COUNT)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain(`+${URL_COUNT - ROW_CAP} more`)
+})
+
+test('a prompt naming more paths than the probe cap still links them all', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const PROBE_COUNT = 70
+  const ROW_CAP = 5
+  const many = Array.from({ length: PROBE_COUNT }, (_, i) => `${HOME}/gen/p${i}.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  const ui = await prompt($, many.join('\n'))
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain(`+${PROBE_COUNT - ROW_CAP} more`)
 })

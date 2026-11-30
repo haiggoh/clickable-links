@@ -29,9 +29,9 @@ const WORD_OF: Record<Mode, string> = { file: 'whole', segments: 'whole', off: '
 /** How long a lookup is trusted: a path that exists rarely vanishes, a missing one may appear soon. */
 const HIT_MS = 60_000
 const MISS_MS = 5_000
-/** Lookups one drawing may start; the rest wait for the next drawing. Tool rows render once, so
- * their handler passes a higher cap — for them the wait never comes and the cap would drop paths
- * forever (validator finding, 2026-11-30). */
+/** Lookups one drawing may start; the rest wait for the next drawing. Rows that render once
+ * (tool results, submitted prompts) pass a higher cap — for them the wait never comes and the
+ * cap would drop paths forever (validator finding, 2026-11-30). */
 const MAX_PROBES = 64
 /** Lookups remembered at most. */
 const MAX_CACHE = 2000
@@ -90,25 +90,53 @@ export function clicksOf(stored: unknown): Clicks {
 const forgeFor = forgeCache()
 const cache = new Map<string, { kind: Kind | null; at: number }>()
 const listings = new Map<string, { entries: readonly Entry[] | undefined; at: number }>()
+/** Listings in flight: concurrent lookups of the same folder share one `$.fs.list` — the
+ * completed-listing cache only dedups AFTER a listing resolves, so without this, one drawing
+ * probing N paths under a folder fires N concurrent listings of it (validator, 2026-11-30). */
+const inflightLists = new Map<string, Promise<readonly Entry[] | undefined>>()
 const rootsReal = new Map<string, string | null>()
+const inflightRoots = new Map<string, Promise<string | null>>()
 
 async function timed<T>($: EngineInterface, p: Promise<T>): Promise<T | undefined> {
   let timer: { cancel(): void } | undefined
   const late = new Promise<undefined>(done => {
     timer = $.clock.after(LIST_TIMEOUT_MS, () => done(undefined))
   })
-  const r = await Promise.race([p.catch(() => undefined), late])
+  let r: T | undefined
+  try {
+    r = await Promise.race([p, late])
+  } catch {
+    r = undefined
+  }
   timer?.cancel()
   return r
 }
 
+/** One in-flight promise per key: concurrent callers share it, and it leaves the map when done. */
+async function inflight<T>(map: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+  let p = map.get(key)
+  if (p === undefined) {
+    p = (async () => {
+      try {
+        return await start()
+      } finally {
+        map.delete(key)
+      }
+    })()
+    map.set(key, p)
+  }
+  return p
+}
+
 /** Where a trusted root really lies (`/tmp` is `/private/tmp` on macOS); only roots are ever stat-ed. */
 async function realRoot($: EngineInterface, root: string): Promise<string | null> {
-  if (!rootsReal.has(root)) {
+  if (rootsReal.has(root)) return rootsReal.get(root) ?? null
+  return inflight(inflightRoots, root, async () => {
     const st = await timed($, $.fs.stat(root, { resolve: true }))
-    rootsReal.set(root, st?.kind === 'dir' && st.realPath ? st.realPath : null)
-  }
-  return rootsReal.get(root) ?? null
+    const real = st?.kind === 'dir' && st.realPath ? st.realPath : null
+    rootsReal.set(root, real)
+    return real
+  })
 }
 
 /** What `abs` is, walked down from its trusted root; `fresh` lists every folder again (a press). */
@@ -120,9 +148,11 @@ async function kindOf($: EngineInterface, abs: string, ctx: Ctx, now: number, fr
   const list: Lister = async dir => {
     const c = listings.get(dir)
     if (!fresh && c && now - c.at <= LIST_MS) return c.entries
-    const entries = await timed($, $.fs.list(dir))
-    listings.set(dir, { entries, at: now })
-    return entries
+    return inflight(inflightLists, dir, async () => {
+      const entries = await timed($, $.fs.list(dir))
+      listings.set(dir, { entries, at: now })
+      return entries
+    })
   }
   return (await walk(abs, root, real, list)) ?? null
 }
@@ -205,8 +235,10 @@ async function linkRows(
   key: string,
 ): Promise<RenderElement> {
   const { Box, Text, Link, Markdown } = $.ui.resolve(e)
-  const shown = links.slice(0, MAX_ROWS)
-  const rest = links.length - MAX_ROWS
+  // Rows are capped per kind: with one combined cap, a handful of URLs would crowd out every
+  // path row under the same tool result.
+  const shown = [...links.filter(l => WEB.test(l.href)).slice(0, MAX_ROWS), ...links.filter(l => !WEB.test(l.href)).slice(0, MAX_ROWS)]
+  const rest = links.length - shown.length
   const more = rest > 0 ? <Text dimColor>{`  +${rest} more`}</Text> : null
   // The fullscreen terminal reports plain clicks (replies answer file links there in any terminal,
   // web links only in Apple Terminal, where Claude Code opens none on a plain click itself).
@@ -427,7 +459,7 @@ export const register: Register = (on, options) => {
     if (prefs.mode === 'off') return row
     try {
       const ctx = await ctxOf($)
-      await lookUp($, probes(e.props.text, ctx, prefs), await $.clock.now(), ctx)
+      await lookUp($, probes(e.props.text, ctx, prefs), await $.clock.now(), ctx, Infinity)
       // Only links this stage made from a verified path; a file:// link typed into the prompt stays text.
       const written = new Set(fileHrefs(e.props.text))
       const hrefs = fileHrefs(rewrite(e.props.text, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined)).filter(h => !written.has(h))
