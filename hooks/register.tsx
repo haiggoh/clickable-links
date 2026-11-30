@@ -443,7 +443,9 @@ export const register: Register = (on, options) => {
         const ctx = await ctxOf($)
         const now = await $.clock.now()
         const scanned = texts.map(t => t.slice(0, MAX_SCAN))
-        await lookUp($, [...new Set(scanned.flatMap(t => probes(t, ctx, prefs)))], now, ctx, Infinity)
+        // shortcut: the first MAX_FILE_HREFS candidates only (no more links are ever drawn), so a
+        // `+N more` count stops there; probe further if the count must be exact.
+        await lookUp($, [...new Set(scanned.flatMap(t => probes(t, ctx, prefs)))], now, ctx, MAX_FILE_HREFS)
         // Only links this stage made from a verified path; a file:// link the tool wrote itself stays the surface's own.
         const made = scanned.flatMap(t => {
           const written = new Set(fileHrefs(t))
@@ -464,7 +466,7 @@ export const register: Register = (on, options) => {
     if (prefs.mode === 'off') return row
     try {
       const ctx = await ctxOf($)
-      await lookUp($, probes(e.props.text, ctx, prefs), await $.clock.now(), ctx, Infinity)
+      await lookUp($, probes(e.props.text, ctx, prefs), await $.clock.now(), ctx, MAX_FILE_HREFS)
       // Only links this stage made from a verified path; a file:// link typed into the prompt stays text.
       const written = new Set(fileHrefs(e.props.text))
       const hrefs = fileHrefs(rewrite(e.props.text, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined)).filter(h => !written.has(h))

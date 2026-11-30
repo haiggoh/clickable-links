@@ -92,7 +92,7 @@ Settings are kept across sessions.
 
 ```sh
 claude plugin validate .
-claude plugin test .     # 79 tests
+claude plugin test .     # 80 tests
 tsc -p .                 # after the engine has laid .claude-plugin/types/
 claude --plugin-dir .    # try it in a session
 ```

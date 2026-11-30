@@ -566,6 +566,19 @@ test('a huge tool result still links its FIRST paths (the cache trim must not ev
   expect((((await fileRow(ui))?.text ?? '') as string)).toContain(`${HOME}/gen/f0.txt`)
 })
 
+test('a tool result naming hundreds of paths probes no more than the rows could ever link', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  const PROBE_COUNT = 300
+  const HREF_CAP = 256 // MAX_FILE_HREFS: links past it are never drawn
+  const many = Array.from({ length: PROBE_COUNT }, (_, i) => `${HOME}/gen/d${i}/f.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  await pathRow($, many.join('\n'), 't21')
+  // One folder per path, so each probe that walks down lists its own folder once.
+  const listed = Object.keys(world.listDirs).filter(d => d.startsWith(`${HOME}/gen/d`))
+  expect(listed.length).toBe(HREF_CAP)
+})
+
 test('a listing that failed is not cached as missing: the next path under the folder still links', async ($, on) => {
   const world = engine(on)
   await start($)

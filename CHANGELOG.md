@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 — 2026-11-30
+
+- Paths in tool output are clickable: every existing path a tool result names gets a `↗ <path>` row under it, next to
+  the `↗ <url>` rows. Web links and paths are capped at five rows each, so a few URLs never crowd out the paths.
+- Path rows under prompts and tool results answer a plain click in any fullscreen terminal (reveal, or open per
+  `/clickable-links files`), not only in Apple Terminal.
+- Lookups are lighter: concurrent lookups of one folder share a single listing, a listing that timed out is retried
+  instead of cached as missing, and one row probes at most 256 paths (no more are ever drawn).
+
 ## 0.1.2 — 2026-11-28
 
 - Paths in your prompts are clickable: every existing path a prompt names (typed, or a handover's launch prompt
