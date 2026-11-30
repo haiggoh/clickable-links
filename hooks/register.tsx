@@ -29,7 +29,9 @@ const WORD_OF: Record<Mode, string> = { file: 'whole', segments: 'whole', off: '
 /** How long a lookup is trusted: a path that exists rarely vanishes, a missing one may appear soon. */
 const HIT_MS = 60_000
 const MISS_MS = 5_000
-/** Lookups one drawing may start; the rest wait for the next drawing. */
+/** Lookups one drawing may start; the rest wait for the next drawing. Tool rows render once, so
+ * their handler passes a higher cap — for them the wait never comes and the cap would drop paths
+ * forever (validator finding, 2026-11-30). */
 const MAX_PROBES = 64
 /** Lookups remembered at most. */
 const MAX_CACHE = 2000
@@ -126,13 +128,13 @@ async function kindOf($: EngineInterface, abs: string, ctx: Ctx, now: number, fr
 }
 
 /** Look up what the text names and is not fresh in the cache. */
-async function lookUp($: EngineInterface, paths: string[], now: number, ctx: Ctx): Promise<void> {
+async function lookUp($: EngineInterface, paths: string[], now: number, ctx: Ctx, cap = MAX_PROBES): Promise<void> {
   const stale = paths.filter(p => {
     const c = cache.get(p)
     return !c || now - c.at > (c.kind ? HIT_MS : MISS_MS)
   })
   await Promise.all(
-    stale.slice(0, MAX_PROBES).map(async p => {
+    stale.slice(0, cap).map(async p => {
       cache.set(p, { kind: await kindOf($, p, ctx, now), at: now })
     }),
   )
@@ -206,7 +208,10 @@ async function linkRows(
   const shown = links.slice(0, MAX_ROWS)
   const rest = links.length - MAX_ROWS
   const more = rest > 0 ? <Text dimColor>{`  +${rest} more`}</Text> : null
-  const ours = e.surface === 'terminal' && e.viewport?.isFullscreen !== false && (await revealable($)) && (await inAppleTerminal($))
+  // The fullscreen terminal reports plain clicks (replies answer file links there in any terminal,
+  // web links only in Apple Terminal, where Claude Code opens none on a plain click itself).
+  const canPress = e.surface === 'terminal' && e.viewport?.isFullscreen !== false && (await revealable($))
+  const ours = canPress && (await inAppleTerminal($))
   if (ours) {
     const text = shown.map(l => `↗ ${mdLink(l.label, l.href)}`).join('  \n')
     return (
@@ -220,7 +225,8 @@ async function linkRows(
     ) as RenderElement
   }
   // A native Link takes https only and one bad href refuses the whole drawing, so file links
-  // ride a Markdown row of their own, where the surface follows file:// itself.
+  // ride a Markdown row of their own — pressable wherever the surface reports clicks, else left
+  // to the surface (which follows file:// itself).
   const web = shown.filter(l => WEB.test(l.href))
   const files = shown.filter(l => !WEB.test(l.href))
   return (
@@ -233,7 +239,14 @@ async function linkRows(
             <Link href={l.href} label={l.label} />
           </Text>
         ))}
-        {files.length > 0 ? <Markdown key={`${key}-files`} text={files.map(l => `↗ ${mdLink(l.label, l.href)}`).join('  \n')} /> : null}
+        {files.length > 0 ? (
+          <Markdown
+            key={`${key}-files`}
+            text={files.map(l => `↗ ${mdLink(l.label, l.href)}`).join('  \n')}
+            pressableLinks={canPress ? files.map(l => l.href) : undefined}
+            onLinkPress={canPress ? link => press($, link.href) : undefined}
+          />
+        ) : null}
         {more}
       </Box>
     </Box>
@@ -393,7 +406,7 @@ export const register: Register = (on, options) => {
         const ctx = await ctxOf($)
         const now = await $.clock.now()
         const scanned = texts.map(t => t.slice(0, MAX_SCAN))
-        await lookUp($, [...new Set(scanned.flatMap(t => probes(t, ctx, prefs)))], now, ctx)
+        await lookUp($, [...new Set(scanned.flatMap(t => probes(t, ctx, prefs)))], now, ctx, Infinity)
         // Only links this stage made from a verified path; a file:// link the tool wrote itself stays the surface's own.
         const made = scanned.flatMap(t => {
           const written = new Set(fileHrefs(t))

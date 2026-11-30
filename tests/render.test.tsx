@@ -485,3 +485,33 @@ test('a plain click on a prompt path row reveals the file', async ($, on) => {
   await ui.press({ key: `${OUR_KEY}-paths`, link: { href: `file://${FILE}` } })
   expect(world.runs).toEqual([['open', '-R', FILE]])
 })
+
+test('a tool result naming more paths than one drawing may probe still links them all', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  // Tool rows render once, so the reply path's per-drawing probe cap must not apply: beyond it,
+  // paths would never be looked up and never linked.
+  const PROBE_COUNT = 70
+  const ROW_CAP = 5
+  const many = Array.from({ length: PROBE_COUNT }, (_, i) => `${HOME}/gen/f${i}.txt`)
+  many.forEach(p => { world.files[p] = 'file' })
+  const ui = await pathRow($, many.join('\n'), 't12')
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain(`+${PROBE_COUNT - ROW_CAP} more`)
+})
+
+test('in a non-Apple fullscreen terminal the file rows under a tool result are pressable too', async ($, on) => {
+  const world = engine(on, 'macos', 'ghostty')
+  await start($)
+  const ui = await pathRow($, `wrote ${FILE}`, 't13')
+  const md = await fileRow(ui)
+  expect(md?.pressableLinks).toEqual([`file://${FILE}`])
+  await ui.press({ key: `${OUR_KEY}-urls-files`, link: { href: `file://${FILE}` } })
+  expect(world.runs).toEqual([['open', '-R', FILE]])
+})
+
+test('a bare file:// URL in the tool output is not turned into a row', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await pathRow($, `see file://${FILE} here`, 't14')
+  expect(await fileRow(ui)).toBeUndefined()
+})
