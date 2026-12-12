@@ -5,6 +5,8 @@
   "manifest": ".claude-plugin/plugin.json",
   "changelog": "CHANGELOG.md",
   "test_cmd": "claude plugin test . && claude plugin validate .",
+  "shell_floor": "3.2",
+  "shell_floor_test_cmd": "sh tests/test_doors.sh",
   "refresh_plugin": "clickable-links",
   "require_default_branch_checkout": true
 }

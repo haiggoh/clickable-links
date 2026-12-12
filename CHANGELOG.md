@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.4 — 2026-12-13
+
+- Dependency floor, mod edition: the plugin now declares and TESTS its floor contract. It has one door and it
+  is not a shell command — `hooks/register.tsx` is a mod module that Claude Code loads and runs inside its own
+  bundled runtime, so on an untouched Mac (no Command Line Tools, no Homebrew, no `node` on the shell's PATH)
+  every feature works; the only command the mod ever executes outside the engine is macOS's own `open`.
+- New `tests/test_doors.sh`: probes the engine door at the base floor (`floor-sandbox.sh macos --probe`, fresh
+  HOME, curated `/bin`+`/usr/bin` PATH without node: `claude plugin test .` must come back WORKS) and guards
+  the floor story (a hooks module growing a direct `node:`/`child_process` dependency fails the test).
+- README gains "Requirements and floor": the feature table, the root-free routes (none needed), and the
+  verdict — full compatibility at the floor: yes.
+- `rtc-ship.json` declares `shell_floor` 3.2 with the door tests as the floor test command, so every release
+  re-proves it. No code change; no vendored door kit (nothing shells out, so there is nothing to wrap).
+
 ## 0.1.3 — 2026-11-30
 
 - Paths in tool output are clickable: every existing path a tool result names gets a `↗ <path>` row under it, next to

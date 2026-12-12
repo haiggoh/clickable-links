@@ -78,6 +78,28 @@ Settings are kept across sessions.
 - **Classic renderer, Linux, Windows, the desktop app and VS Code:** the links are drawn, but clicks are the
   terminal's or the app's own; there is no Finder handling.
 
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools, no
+Homebrew, and no `node` on the shell's PATH. The plugin has one door, and it is not a shell
+command: `hooks/hooks.json` declares `register.tsx` as a mod `module`, and Claude Code loads
+and runs it inside its own bundled runtime (a native binary — it needs no shell `node`, no
+CLT, no PATH interpreter). The only thing the mod ever executes outside the engine is macOS's
+own `open`, when a click opens a link.
+
+| feature | needs | on the floor | root-free route |
+| --- | --- | --- | --- |
+| links in replies, tool output and prompts; `/clickable-links` settings | Claude Code's own runtime (engine-loaded mod module) | WORKS | none — nothing to install |
+| a click reveals a file (`open -R`) or opens a file/folder (`open`) | `/usr/bin/open` (macOS) | WORKS | base macOS |
+| classic renderer, Linux, Windows, desktop app, VS Code | the surface's own click handling | WORKS (links drawn; clicks per surface) | base |
+
+Full compatibility at the floor: **yes** — the mod runs wherever Claude Code runs; its only
+external command is macOS's own `open`. `tests/test_doors.sh` asserts the door at the base
+floor (`floor-sandbox.sh macos --probe` with a fresh HOME and a curated `/bin`+`/usr/bin`
+PATH without node: `claude plugin test .` must pass — the engine loading the module is the
+door). Floor declared in `rtc-ship.json`: `shell_floor` 3.2, the door tests as the floor test
+command.
+
 ## Known limits
 
 - **No hover underline on file and folder links.** Claude Code draws a hover underline on web links, not on `file://`
