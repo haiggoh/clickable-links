@@ -65,6 +65,14 @@ test('a hex id named as a session, successor, task ... is not a SHA; the same id
   expect(findShas(`commit ${SESSION}, session ${SHA}, then ${SHA}`)).toEqual([SESSION, SHA])
 })
 
+// Every word the guard names, in both cases and plural, plus the "… id:" phrasing. One text, so a
+// single word dropped from the regex turns this red.
+test('a hex id after any session word, in any case, plural, with or without an id and a colon, is not a SHA', () => {
+  const words = ['session', 'successor', 'predecessor', 'lineage', 'driver', 'agent', 'task', 'takeover']
+  const text = words.map(w => `${w} ${SESSION}; ${w} id: ${SESSION}; ${w}s ${SESSION}; ${w.charAt(0).toUpperCase()}${w.slice(1)} ${SESSION}`).join('; ')
+  expect(findShas(text)).toEqual([])
+})
+
 test('linkifyShas links only the SHAs the caller confirms as commits, code spans included', () => {
   const isCommit = (sha: string) => sha === SHA
   expect(linkifyShas(`See ${SHA}, ${SESSION} and \`${SESSION}\`.`, GITHUB, isCommit)).toBe(`See [${SHA}](${HREF}), ${SESSION} and \`${SESSION}\`.`)

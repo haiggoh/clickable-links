@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6 — 2026-12-14
+
+- Tests only, no behaviour change: cover what 0.1.5 shipped without a guard. A commit git confirmed is
+  not asked of git twice inside its minute, a miss is not re-asked inside its five seconds, and commit
+  answers are remembered per working directory instead of shared across repositories. Every session word
+  the guard names (predecessor, lineage, agent, task, takeover included) is tested now, not only a few.
+  Found by an independent validator review of the 0.1.5 diff; each new test was mutation-checked (the
+  cache, the key and the word list each turned it red).
+
 ## 0.1.5 — 2026-12-14
 
 - Fix: a session id such as `80be81fa` (8 hex digits, the shape of a short SHA) was linked as a commit and gave a

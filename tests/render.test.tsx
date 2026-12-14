@@ -32,6 +32,7 @@ type World = {
   commits: Set<string>
   gitAsks: string[]
   gitFails: boolean
+  cwd: string
 }
 
 /** Children of a folder in the pretend file system, as `$.fs.list` names them. */
@@ -49,7 +50,7 @@ function children(world: World, dir: string) {
 
 /** The engine beneath the plugin: draws a reply as a Markdown keyed ENGINE_KEY. */
 function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string | undefined = undefined): World {
-  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {}, failDirs: {}, commits: new Set(), gitAsks: [], gitFails: false }
+  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {}, failDirs: {}, commits: new Set(), gitAsks: [], gitFails: false, cwd: CWD }
   mock.clock(on)
   mock.store(on)
   on('ui.render', ($, e) => {
@@ -57,7 +58,7 @@ function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string 
     return e.component === 'AssistantMessage' ? <Markdown key={ENGINE_KEY} text={e.props.text} /> : <Text key={ENGINE_KEY}>row</Text>
   })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: CWD }))
+  on('session.cwd', () => ({ value: world.cwd }))
   on('session.info', () => ({ value: { transcriptPath: `${HOME}/t.jsonl`, sysname: platform === 'macos' ? 'Darwin' : 'Linux', platform, isHosted: false } }))
   on('session.repo', () => ({ value: { root: CWD, remote: 'git@github.com:acme/web.git', internal: false, name: null } }))
   on('env.get', (_$, e) => ({ value: ({ HOME, TERM_PROGRAM: terminal } as Record<string, string | undefined>)[e.name] }))
@@ -277,6 +278,42 @@ test('when git cannot answer no SHA links, nothing is cached, and the next drawi
   expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe('Fixed in 3f9e2a1.')
   world.gitFails = false
   expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe('Fixed in [3f9e2a1](https://github.com/acme/web/commit/3f9e2a1).')
+})
+
+// One git call per reply, cached per working directory: the same SHA drawn again inside its
+// lifetime asks nothing, and a hit in one working directory is not a hit in another.
+const COMMIT_HREF = 'https://github.com/acme/web/commit/3f9e2a1'
+
+test('a SHA git confirmed is asked once within its lifetime; later drawings link it from the cache', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe(`Fixed in [3f9e2a1](${COMMIT_HREF}).`)
+  expect((await drawOnce($, 'Fixed in 3f9e2a1 again.')).text).toBe(`Fixed in [3f9e2a1](${COMMIT_HREF}) again.`)
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}'])
+})
+
+test('a SHA git did not confirm is not asked again while the miss is fresh', async ($, on) => {
+  const world = engine(on)
+  await start($)
+  expect((await drawOnce($, 'Maybe 5e6f7a8b.')).text).toBe('Maybe 5e6f7a8b.')
+  // git would now call it a commit, but the miss is cached: the SHA stays text and git is not asked again.
+  world.commits.add('5e6f7a8b')
+  expect((await drawOnce($, 'Maybe 5e6f7a8b.')).text).toBe('Maybe 5e6f7a8b.')
+  expect(world.gitAsks).toEqual(['5e6f7a8b^{commit}'])
+})
+
+test('commit answers are remembered per working directory, not across repositories', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe(`Fixed in [3f9e2a1](${COMMIT_HREF}).`)
+  world.cwd = `${HOME}/src/other`
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe(`Fixed in [3f9e2a1](${COMMIT_HREF}).`)
+  world.cwd = CWD
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe(`Fixed in [3f9e2a1](${COMMIT_HREF}).`)
+  // The other working directory asked its own; the first one's answer was reused, not asked a third time.
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}', '3f9e2a1^{commit}'])
 })
 
 // Apple Terminal forwards Cmd+click as a plain click and Claude Code opens no link on a plain
