@@ -8,5 +8,8 @@
   "shell_floor": "3.2",
   "shell_floor_test_cmd": "sh tests/test_doors.sh",
   "refresh_plugin": "clickable-links",
-  "require_default_branch_checkout": true
+  "require_default_branch_checkout": true,
+  "release_mode": "full-ship",
+  "release_marks": "tags-and-releases",
+  "found_lint": "umbrella"
 }
