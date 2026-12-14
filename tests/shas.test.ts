@@ -56,3 +56,17 @@ test('no forge, or SHA-looking words in paths, colours and prose, stay text', ()
   const text = 'colour #a1b2c3d, word deadbeef1x, path ~/a/abc1234/ and /tmp/abc1234, fenced:\n```\nabc1234\n```'
   expect(linkifyShas(text, GITHUB)).toBe(text)
 })
+
+// A session's 8-hex id has the shape of a short SHA, so the words that name one keep it text.
+const SESSION = '80be81fa'
+test('a hex id named as a session, successor, task ... is not a SHA; the same id after "commit" is', () => {
+  const text = `its successor ${SESSION} is alive; Session ${SESSION}; session id: ${SESSION}; sessions ${SESSION}; driver ${SESSION}`
+  expect(findShas(text)).toEqual([])
+  expect(findShas(`commit ${SESSION}, session ${SHA}, then ${SHA}`)).toEqual([SESSION, SHA])
+})
+
+test('linkifyShas links only the SHAs the caller confirms as commits, code spans included', () => {
+  const isCommit = (sha: string) => sha === SHA
+  expect(linkifyShas(`See ${SHA}, ${SESSION} and \`${SESSION}\`.`, GITHUB, isCommit)).toBe(`See [${SHA}](${HREF}), ${SESSION} and \`${SESSION}\`.`)
+  expect(linkifyShas(`See \`${SHA}\`.`, GITHUB, () => false)).toBe(`See \`${SHA}\`.`)
+})

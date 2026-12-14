@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.5 — 2026-12-14
+
+- Fix: a session id such as `80be81fa` (8 hex digits, the shape of a short SHA) was linked as a commit and gave a
+  404 on GitHub. A SHA in a reply now links only when `git cat-file --batch-check` finds it as a commit in the
+  session's repository — one git call per reply, cached for a minute (a miss for five seconds). If git cannot
+  answer, the SHAs stay text and nothing is cached. This covers code spans too.
+- Also, with no git involved: a hex word right after session, successor, predecessor, lineage, driver, agent, task
+  or takeover (optionally "id" or a colon) is never a SHA.
+- Not changed: the `↗ <sha>` rows under a `git` Bash call still list what git printed, unchecked.
+- README: the floor section now names `git` as the second external command (asked only inside a repository).
+
 ## 0.1.4 — 2026-12-13
 
 - Dependency floor, mod edition: the plugin now declares and TESTS its floor contract. It has one door and it

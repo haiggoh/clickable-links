@@ -18,8 +18,21 @@ const OUR_KEY = 'clickable-links'
 const COLUMNS = 120
 const ROWS = 40
 const VIEWPORT = { columns: COLUMNS, rows: ROWS }
+// git's exit code for "fatal: not a git repository" and the like.
+const GIT_FATAL = 128
 
-type World = { files: Record<string, 'file' | 'dir'>; runs: string[][]; toasts: string[]; listDirs: Record<string, number>; failDirs: Record<string, boolean> }
+// `commits` are the abbreviated SHAs the pretend repository knows; `gitAsks` the stdin of each git call (kept apart
+// from `runs`, which holds the `open` calls); `gitFails` makes git exit non-zero.
+type World = {
+  files: Record<string, 'file' | 'dir'>
+  runs: string[][]
+  toasts: string[]
+  listDirs: Record<string, number>
+  failDirs: Record<string, boolean>
+  commits: Set<string>
+  gitAsks: string[]
+  gitFails: boolean
+}
 
 /** Children of a folder in the pretend file system, as `$.fs.list` names them. */
 function children(world: World, dir: string) {
@@ -36,7 +49,7 @@ function children(world: World, dir: string) {
 
 /** The engine beneath the plugin: draws a reply as a Markdown keyed ENGINE_KEY. */
 function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string | undefined = undefined): World {
-  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {}, failDirs: {} }
+  const world: World = { files: { [FILE]: 'file', [DIR]: 'dir' }, runs: [], toasts: [], listDirs: {}, failDirs: {}, commits: new Set(), gitAsks: [], gitFails: false }
   mock.clock(on)
   mock.store(on)
   on('ui.render', ($, e) => {
@@ -56,6 +69,15 @@ function engine(on: On, platform: 'macos' | 'linux' = 'macos', terminal: string 
     return { value: children(world, e.path) }
   })
   on('process.run', (_$, e) => {
+    if (e.argv[0] === 'git') {
+      // `git cat-file --batch-check`: one answer line per line asked, in order.
+      expect(e.argv).toEqual(['git', 'cat-file', '--batch-check'])
+      const asked = (e.init?.stdin ?? '').split('\n').filter(line => line !== '')
+      world.gitAsks.push(...asked)
+      const answers = asked.map(line => (world.commits.has(line.replace('^{commit}', '')) ? 'c0ffee00 commit 100' : `${line} missing`))
+      const stdout = world.gitFails ? '' : `${answers.join('\n')}\n`
+      return { value: { exitCode: world.gitFails ? GIT_FATAL : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     world.runs.push([...e.argv])
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -234,6 +256,27 @@ test('SHAs printed by a git Bash call are listed as commit links under its row',
     surface: 'terminal',
   })
   expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['https://github.com/acme/web/commit/3f9e2a1'])
+})
+
+test('in a reply only a SHA the repository knows links; a session id of the same shape stays text', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  // `a1b2c3d4` in a code span is not preceded by a session word, so only git can tell it is no commit.
+  const md = await drawOnce($, 'Fixed in 3f9e2a1; its successor 80be81fa is alive, and `a1b2c3d4` too, but 5e6f7a8b is no commit.')
+  expect(md.text).toBe('Fixed in [3f9e2a1](https://github.com/acme/web/commit/3f9e2a1); its successor 80be81fa is alive, and `a1b2c3d4` too, but 5e6f7a8b is no commit.')
+  // The word-guarded id is never asked; each other candidate once, in one git call.
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}', 'a1b2c3d4^{commit}', '5e6f7a8b^{commit}'])
+})
+
+test('when git cannot answer no SHA links, nothing is cached, and the next drawing asks again', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  world.gitFails = true
+  await start($)
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe('Fixed in 3f9e2a1.')
+  world.gitFails = false
+  expect((await drawOnce($, 'Fixed in 3f9e2a1.')).text).toBe('Fixed in [3f9e2a1](https://github.com/acme/web/commit/3f9e2a1).')
 })
 
 // Apple Terminal forwards Cmd+click as a plain click and Claude Code opens no link on a plain

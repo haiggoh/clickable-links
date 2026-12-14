@@ -17,7 +17,7 @@ import { escapeLabel, probes, rewrite, rootOf, walk } from './paths'
 import type { Ctx, Entry, Kind, Lister, Mode, Prefs } from './paths'
 import { DEFAULT_CLICKS, pathOfFileHref, pressPlan } from './press'
 import type { Clicks } from './press'
-import { shaLinks } from './shas'
+import { findShas, shaLinks } from './shas'
 import { MAX_SCAN, findUrls } from './urls'
 
 const NAME = 'clickable-links'
@@ -41,6 +41,12 @@ const LIST_TIMEOUT_MS = 300
 const LIST_MS = 5_000
 /** How long `open` may take. */
 const OPEN_TIMEOUT_MS = 5_000
+/** How long the one `git cat-file` per drawing may take; past it the SHAs stay text for this drawing. */
+const GIT_TIMEOUT_MS = 2_000
+// One `git cat-file --batch-check` answer for a commit: "<full sha> commit <size>".
+// Matches "42ef6ec3c30f3f7c8c39a6240659207a22c087a0 commit 2351"; rejects "80be81fa^{commit} missing".
+// Tester: https://regex101.com/?regex=%5E%5B0-9a-f%5D%2B%20commit%20%5Cd%2B%24&flags=&testString=42ef6ec3c30f3f7c8c39a6240659207a22c087a0%20commit%202351%0A80be81fa%5E%7Bcommit%7D%20missing
+const COMMIT_ANSWER = /^[0-9a-f]+ commit \d+$/
 /** Link rows listed under one tool row, at most; the rest are counted. */
 const MAX_ROWS = 5
 
@@ -89,6 +95,8 @@ export function clicksOf(stored: unknown): Clicks {
 }
 const forgeFor = forgeCache()
 const cache = new Map<string, { kind: Kind | null; at: number }>()
+/** Whether a SHA a reply names is a commit of the session's repository, per `${cwd}\0${sha}`. */
+const commits = new Map<string, { ok: boolean; at: number }>()
 const listings = new Map<string, { entries: readonly Entry[] | undefined; at: number }>()
 /** Listings in flight: concurrent lookups of the same folder share one `$.fs.list` — the
  * completed-listing cache only dedups AFTER a listing resolves, so without this, one drawing
@@ -191,6 +199,41 @@ async function ctxOf($: EngineInterface): Promise<Ctx> {
 async function forgeOfSession($: EngineInterface): Promise<Forge | undefined> {
   const cwd = await $.session.cwd().catch(() => '')
   return forgeFor(cwd, () => $.session.repo())
+}
+
+/**
+ * Ask git, in one `cat-file --batch-check` call, which of these SHAs name a commit of the session's
+ * repository: a session id has a SHA's shape and a commit page that is a 404. One answer line per line
+ * asked, in order. A call that fails or answers short caches nothing, so those SHAs stay text until git answers.
+ */
+async function lookUpCommits($: EngineInterface, shas: string[], now: number, cwd: string): Promise<void> {
+  const stale = shas
+    .filter(sha => {
+      const c = commits.get(`${cwd}\0${sha}`)
+      return !c || now - c.at > (c.ok ? HIT_MS : MISS_MS)
+    })
+    .slice(0, MAX_PROBES)
+  if (stale.length === 0) return
+  try {
+    // A SHA is hex only (see shas.ts), so it can add no line, option or revision syntax of its own.
+    const run = await $.process.run(['git', 'cat-file', '--batch-check'], { stdin: stale.map(sha => `${sha}^{commit}\n`).join(''), timeoutMs: GIT_TIMEOUT_MS })
+    const answers = run.stdout.split('\n').filter(line => line !== '')
+    if (run.exitCode !== 0 || answers.length !== stale.length) return
+    if (commits.size > MAX_CACHE) commits.clear()
+    stale.forEach((sha, i) => {
+      commits.set(`${cwd}\0${sha}`, { ok: COMMIT_ANSWER.test(answers[i] ?? ''), at: now })
+    })
+  } catch {
+    // git missing, timed out or refused: nothing cached
+  }
+}
+
+/** For a reply's SHAs: whether each is a commit here (asking git for those not fresh in the cache). No forge, no links, no ask. */
+async function commitCheck($: EngineInterface, text: string, forge: Forge | undefined): Promise<(sha: string) => boolean> {
+  if (forge === undefined) return () => false
+  const cwd = await $.session.cwd().catch(() => '')
+  await lookUpCommits($, findShas(text), await $.clock.now(), cwd)
+  return sha => commits.get(`${cwd}\0${sha}`)?.ok === true
 }
 
 /** A plain click may reveal in Finder only on this Mac's own engine. */
@@ -404,8 +447,9 @@ export const register: Register = (on, options) => {
     try {
       const forge = await forgeOfSession($)
       const ctx = await ctxOf($)
-      if (prefs.mode !== 'off') await lookUp($, probes(beforePaths(text, forge), ctx, prefs), await $.clock.now(), ctx)
-      out = transform(text, forge, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined)
+      const isCommit = await commitCheck($, text, forge)
+      if (prefs.mode !== 'off') await lookUp($, probes(beforePaths(text, forge, isCommit), ctx, prefs), await $.clock.now(), ctx)
+      out = transform(text, forge, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined, isCommit)
       // Only the fullscreen terminal reports plain clicks; elsewhere the surface follows file:// itself.
       const ours = e.surface === 'terminal' && e.viewport?.isFullscreen !== false && (await revealable($))
       // Only file links the path stage made from a verified path are pressable: a file:// link the
