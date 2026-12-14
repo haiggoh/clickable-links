@@ -17,7 +17,7 @@ import { escapeLabel, probes, rewrite, rootOf, walk } from './paths'
 import type { Ctx, Entry, Kind, Lister, Mode, Prefs } from './paths'
 import { DEFAULT_CLICKS, pathOfFileHref, pressPlan } from './press'
 import type { Clicks } from './press'
-import { findShas, shaLinks } from './shas'
+import { findShas, gitToolShas, shaLinks } from './shas'
 import { MAX_SCAN, findUrls } from './urls'
 
 const NAME = 'clickable-links'
@@ -228,11 +228,11 @@ async function lookUpCommits($: EngineInterface, shas: string[], now: number, cw
   }
 }
 
-/** For a reply's SHAs: whether each is a commit here (asking git for those not fresh in the cache). No forge, no links, no ask. */
-async function commitCheck($: EngineInterface, text: string, forge: Forge | undefined): Promise<(sha: string) => boolean> {
+/** For a reply's or a git tool row's SHAs: whether each is a commit here (asking git for those not fresh in the cache). No forge, no links, no ask. */
+async function commitCheck($: EngineInterface, shas: string[], forge: Forge | undefined): Promise<(sha: string) => boolean> {
   if (forge === undefined) return () => false
   const cwd = await $.session.cwd().catch(() => '')
-  await lookUpCommits($, findShas(text), await $.clock.now(), cwd)
+  await lookUpCommits($, shas, await $.clock.now(), cwd)
   return sha => commits.get(`${cwd}\0${sha}`)?.ok === true
 }
 
@@ -447,7 +447,7 @@ export const register: Register = (on, options) => {
     try {
       const forge = await forgeOfSession($)
       const ctx = await ctxOf($)
-      const isCommit = await commitCheck($, text, forge)
+      const isCommit = await commitCheck($, findShas(text), forge)
       if (prefs.mode !== 'off') await lookUp($, probes(beforePaths(text, forge, isCommit), ctx, prefs), await $.clock.now(), ctx)
       out = transform(text, forge, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined, isCommit)
       // Only the fullscreen terminal reports plain clicks; elsewhere the surface follows file:// itself.
@@ -535,12 +535,14 @@ export const register: Register = (on, options) => {
     }
   })
 
-  // Commit SHAs a git Bash call printed, listed under its row.
+  // Commit SHAs a git Bash call printed, listed under its row: checked by git like a reply's are.
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const row = await next(e)
     if (e.props.tool !== 'Bash') return row
     try {
-      const links = shaLinks(e, await forgeOfSession($))
+      const forge = await forgeOfSession($)
+      const isCommit = await commitCheck($, gitToolShas(e), forge)
+      const links = shaLinks(e, forge, isCommit)
       return links.length === 0 ? row : await linkRows($, e, row, links, `${NAME}-shas`)
     } catch {
       return row

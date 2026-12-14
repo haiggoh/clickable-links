@@ -59,11 +59,11 @@ Settings are kept across sessions.
   Paths through a symlink are not linked.
 - **Left alone:** fenced code blocks, inline code (unless the whole span is a path or SHA), existing markdown links and
   autolinks, a `#` inside a URL or a path, and SHA-like words that are colours, numbers or file names.
-- **Only real commits link.** A SHA in a reply links only when `git cat-file` finds that commit in the session's
-  repository, so a session id (`80be81fa`) that has a SHA's shape stays text instead of becoming a 404. One `git`
-  call per reply, and only in a repository with a GitHub or GitLab origin; if git cannot answer, the SHAs stay text
-  until it can. A hex word right after "session", "successor", "task" and the like is skipped without asking git.
-  The `↗` rows under a `git` Bash call list what git printed and are not checked.
+- **Only real commits link.** A SHA — in a reply or in the `↗` rows under a `git` Bash call — links only when
+  `git cat-file` finds that commit in the session's repository, so a session id (`80be81fa`) that has a SHA's
+  shape stays text instead of becoming a 404. One `git` call per reply or tool row, and only in a repository with
+  a GitHub or GitLab origin; if git cannot answer, the SHAs stay text and the rows stay out until it can. A hex
+  word right after "session", "successor", "task" and the like is skipped without asking git.
 - **Clicks never run anything.** A plain click runs `open -R <file>` (select in Finder), `open <folder>`, or with
   `files open` the file's own app. Anything `open` could launch is only revealed (`open -R`), with a note: scripts,
   apps, installers, location files and extensionless files, and every folder with an extension in its name — an app
@@ -90,8 +90,8 @@ Homebrew, and no `node` on the shell's PATH. The plugin has one door, and it is 
 command: `hooks/hooks.json` declares `register.tsx` as a mod `module`, and Claude Code loads
 and runs it inside its own bundled runtime (a native binary — it needs no shell `node`, no
 CLT, no PATH interpreter). The only things the mod ever executes outside the engine are macOS's
-own `open`, when a click opens a link, and `git cat-file`, to check that a SHA in a reply is a
-commit — asked only inside a repository, where git already is.
+own `open`, when a click opens a link, and `git cat-file`, to check that a SHA is a commit — asked only
+inside a repository, where git already is.
 
 | feature | needs | on the floor | root-free route |
 | --- | --- | --- | --- |

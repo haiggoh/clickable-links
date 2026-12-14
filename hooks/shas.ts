@@ -52,12 +52,11 @@ export const linkifyShas = (markdown: string, forge: Forge | undefined, isCommit
 const commandOf = (input: unknown): string | undefined =>
   typeof input === 'object' && input !== null && 'command' in input && typeof input.command === 'string' ? input.command : undefined
 
-/** The commit links a git Bash call's output names, each `{ href, label }`; empty without a forge. */
-export const shaLinks = (e: RenderInput<'ToolUse'>, forge: Forge | undefined): { href: string; label: string }[] => {
-  if (forge === undefined) return []
+/** The SHAs a git Bash call's output names (each once, first-written order; a diff's index-blob lines out). */
+export const gitToolShas = (e: RenderInput<'ToolUse'>): string[] => {
   const command = commandOf(e.props.input)
   if (command === undefined || !GIT_COMMAND.test(command) || e.props.output === undefined) return []
-  const shas = findShas(
+  return findShas(
     outputTexts(e.props.output)
       .join('\n')
       .slice(0, MAX_SCAN)
@@ -65,7 +64,17 @@ export const shaLinks = (e: RenderInput<'ToolUse'>, forge: Forge | undefined): {
       .filter(line => !BLOB_LINE.test(line))
       .join('\n'),
   )
-  return shas.flatMap(sha => {
+}
+
+/**
+ * The commit links a git Bash call's output names, each `{ href, label }`; empty without a forge.
+ * `isCommit` says which SHAs name a commit of the repository (default: all), as in linkifyShas:
+ * a hex word that does not stay out of the rows.
+ */
+export const shaLinks = (e: RenderInput<'ToolUse'>, forge: Forge | undefined, isCommit: (sha: string) => boolean = () => true): { href: string; label: string }[] => {
+  if (forge === undefined) return []
+  return gitToolShas(e).flatMap(sha => {
+    if (!isCommit(sha)) return []
     const href = commitHref(forge, sha)
     return href === undefined ? [] : [{ href, label: sha.slice(0, LABEL) }]
   })

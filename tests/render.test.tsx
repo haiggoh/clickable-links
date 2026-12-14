@@ -239,7 +239,8 @@ test('a prompt naming no existing path is drawn as the engine draws it', async (
 })
 
 test('SHAs printed by a git Bash call are listed as commit links under its row', async ($, on) => {
-  engine(on)
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
   await start($)
   const ui = await $.ui.mount({
     plugin: OUR_KEY,
@@ -257,6 +258,42 @@ test('SHAs printed by a git Bash call are listed as commit links under its row',
     surface: 'terminal',
   })
   expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['https://github.com/acme/web/commit/3f9e2a1'])
+})
+
+test('under a git Bash call a SHA the repository does not know gets no row, and git was asked for it', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  expect(await gitRowOnce($, '3f9e2a1 fix things\n80be81fa is alive')).toEqual([COMMIT])
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}', '80be81fa^{commit}'])
+})
+
+test('when git cannot answer a git Bash call prints no rows, and the next drawing asks again', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  world.gitFails = true
+  await start($)
+  expect(await gitRowOnce($, '3f9e2a1 fix things')).toEqual([])
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}'])
+  world.gitFails = false
+  expect(await gitRowOnce($, '3f9e2a1 fix things')).toEqual([COMMIT])
+})
+
+test('a SHA git confirmed is asked once for the tool rows too; the next drawing reuses the cache', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  expect(await gitRowOnce($, '3f9e2a1 fix things')).toEqual([COMMIT])
+  expect(await gitRowOnce($, '3f9e2a1 fix things')).toEqual([COMMIT])
+  expect(world.gitAsks).toEqual(['3f9e2a1^{commit}'])
+})
+
+test('a hex word in a non-git Bash call is never asked of git and never linked', async ($, on) => {
+  const world = engine(on)
+  world.commits.add('3f9e2a1')
+  await start($)
+  expect(await gitRowOnce($, 'built 3f9e2a1 in 0.4s', 'npm run build')).toEqual([])
+  expect(world.gitAsks).toEqual([])
 })
 
 test('in a reply only a SHA the repository knows links; a session id of the same shape stays text', async ($, on) => {
@@ -388,6 +425,31 @@ const gitRow = ($: Engine) =>
     viewport: VIEWPORT,
   })
 
+/** One git tool row with this command and output: the link hrefs under it (unmounted, like drawOnce). */
+const gitRowOnce = async ($: Engine, stdout: string, command = 'git log --oneline -1'): Promise<string[]> => {
+  const ui = await gitRowOutput($, stdout, command)
+  const hrefs = (await ui.findAll({ type: 'Link' })).map(l => l.props.href)
+  await ui.unmount()
+  return hrefs
+}
+const gitRowOutput = ($: Engine, stdout: string, command = 'git log --oneline -1') =>
+  $.ui.mount({
+    plugin: OUR_KEY,
+    component: 'ToolUse',
+    requestId: 't4',
+    props: {
+      tool_use_id: 't4',
+      tool: 'Bash',
+      input: { command },
+      output: { stdout, stderr: '' },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+    },
+    surface: 'terminal',
+    viewport: VIEWPORT,
+  })
+
 test('in Apple Terminal the URL rows under a tool result open on a plain click', async ($, on) => {
   const world = engine(on, 'macos', APPLE)
   await start($)
@@ -400,6 +462,7 @@ test('in Apple Terminal the URL rows under a tool result open on a plain click',
 
 test('in Apple Terminal the commit rows under a git Bash call open on a plain click', async ($, on) => {
   const world = engine(on, 'macos', APPLE)
+  world.commits.add('3f9e2a1')
   await start($)
   const ui = await gitRow($)
   const [md] = await markdowns(ui)
@@ -409,7 +472,8 @@ test('in Apple Terminal the commit rows under a git Bash call open on a plain cl
 })
 
 test('in any other terminal the tool rows stay native links', async ($, on) => {
-  engine(on, 'macos', 'ghostty')
+  const world = engine(on, 'macos', 'ghostty')
+  world.commits.add('3f9e2a1')
   await start($)
   expect((await (await resultRow($)).findAll({ type: 'Link' })).map(l => l.props.href)).toEqual([DEPLOY])
   expect((await (await gitRow($)).findAll({ type: 'Link' })).map(l => l.props.href)).toEqual([COMMIT])

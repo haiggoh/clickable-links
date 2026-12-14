@@ -2,8 +2,10 @@
 // the text-level cases; the mount cases become direct linkifyShas calls.
 import { expect, test } from 'claude-code/testing'
 
+import type { RenderInput } from 'claude-code'
+
 import { forgeOf } from '../hooks/forge'
-import { findShas, linkifyShas } from '../hooks/shas'
+import { findShas, gitToolShas, linkifyShas, shaLinks } from '../hooks/shas'
 
 const GITHUB = forgeOf('git@github.com:baselane/mods.git')
 const SHA = '3f9e2a1'
@@ -77,4 +79,24 @@ test('linkifyShas links only the SHAs the caller confirms as commits, code spans
   const isCommit = (sha: string) => sha === SHA
   expect(linkifyShas(`See ${SHA}, ${SESSION} and \`${SESSION}\`.`, GITHUB, isCommit)).toBe(`See [${SHA}](${HREF}), ${SESSION} and \`${SESSION}\`.`)
   expect(linkifyShas(`See \`${SHA}\`.`, GITHUB, () => false)).toBe(`See \`${SHA}\`.`)
+})
+
+// A Bash tool row as the engine hands it over: gitToolShas and shaLinks read the command and the output only.
+const toolUse = (command: string, stdout?: string) =>
+  ({ props: { tool: 'Bash', input: { command }, ...(stdout === undefined ? {} : { output: { stdout, stderr: '' } }) } }) as unknown as RenderInput<'ToolUse'>
+
+test('gitToolShas reads a git command output, each SHA once, skipping a diff index-blob line', () => {
+  expect(gitToolShas(toolUse('git log --oneline -1', `${SHA} fix things\nAgain ${SHA}.`))).toEqual([SHA])
+  expect(gitToolShas(toolUse('cd x && git log', `commit ${SHA}`))).toEqual([SHA])
+  expect(gitToolShas(toolUse('git show', `index ${SHA}..a1b2c3d4 100644`))).toEqual([])
+  // Not a git call, or no output yet: nothing to scan.
+  expect(gitToolShas(toolUse('gh pr view 9', `see ${SHA}`))).toEqual([])
+  expect(gitToolShas(toolUse('git log'))).toEqual([])
+})
+
+test('shaLinks lists as rows only the SHAs the caller confirms as commits', () => {
+  const e = toolUse('git log --oneline -1', `${SHA} and ${SESSION}`)
+  expect(shaLinks(e, GITHUB, sha => sha === SHA)).toEqual([{ href: HREF, label: SHA }])
+  expect(shaLinks(e, GITHUB, () => false)).toEqual([])
+  expect(shaLinks(e, undefined)).toEqual([])
 })

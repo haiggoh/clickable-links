@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7 — 2026-12-14
+
+- Fix: the `↗ <sha>` rows under a `git` Bash call no longer list what git printed unchecked. Each printed SHA
+  is verified with `git cat-file --batch-check` first, so a log line or commit message naming a session id
+  (`80be81fa`, a SHA's shape) gets no row instead of a 404 on GitHub. One git call per tool row (not per SHA),
+  sharing the reply path's cache: a SHA a drawing already confirmed is not asked again, a miss is not re-asked
+  inside its five seconds, answers are per working directory, and a git that cannot answer leaves the rows out
+  and caches nothing. A diff's `index <blob>..<blob>` lines stay skipped and a non-git Bash call never asks git.
+- Tests: `gitToolShas` covers the command gate and the blob-line filter; the mounted tool-row tests cover an
+  unconfirmed SHA, git failing, the shared cache and a non-git call. Each new behaviour was mutation-checked
+  (dropping the `isCommit` filter, wiring the rows to always-yes, and skipping the git ask each turned tests red).
+
 ## 0.1.6 — 2026-12-14
 
 - Tests only, no behaviour change: cover what 0.1.5 shipped without a guard. A commit git confirmed is
