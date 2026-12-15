@@ -39,6 +39,34 @@ test('repo#123 can be turned off, leaving PR#, issue# and #123', () => {
   expect(linkifyRefs('PR#1', REPO, off)).toBe('[PR#1](https://github.com/babarot/gomi/pull/1)')
 })
 
+test('a bare name#N resolves through the owner the same reply names', () => {
+  const text = 'stewberticus/adobe-mcp#1 was closed; adobe-mcp#2 is the follow-up.'
+  expect(linkifyRefs(text, REPO)).toBe(
+    '[stewberticus/adobe-mcp#1](https://github.com/stewberticus/adobe-mcp/issues/1) was closed; [adobe-mcp#2](https://github.com/stewberticus/adobe-mcp/issues/2) is the follow-up.',
+  )
+})
+
+test('a bare name#N resolves through ownerOf, and stays text when it answers nothing', () => {
+  const withOwner = { repoRefs: true, ownerOf: (name: string) => (name === 'x-pose' ? 'IDEA-Research' : undefined) }
+  expect(linkifyRefs('X-Pose#43', REPO, withOwner)).toBe('[X-Pose#43](https://github.com/IDEA-Research/X-Pose/issues/43)')
+  expect(linkifyRefs('hookify#7128', REPO, withOwner)).toBe('hookify#7128')
+  // Without ownerOf the old sibling guess stands (back-compat).
+  expect(linkifyRefs('hookify#7128', REPO)).toBe('[hookify#7128](https://github.com/babarot/hookify/issues/7128)')
+})
+
+test('a name named by two owners in one reply stays text', () => {
+  const text = 'a/hookify#1 and b/hookify#2, then hookify#3'
+  const withOwner = { repoRefs: true, ownerOf: () => 'c' }
+  // The reply itself is ambiguous, so ownerOf is NOT consulted for it.
+  expect(linkifyRefs(text, REPO, withOwner)).toBe(
+    '[a/hookify#1](https://github.com/a/hookify/issues/1) and [b/hookify#2](https://github.com/b/hookify/issues/2), then [hookify#3](https://github.com/c/hookify/issues/3)',
+  )
+  // Without ownerOf the old sibling guess stands even for the ambiguous name.
+  expect(linkifyRefs(text, REPO)).toBe(
+    '[a/hookify#1](https://github.com/a/hookify/issues/1) and [b/hookify#2](https://github.com/b/hookify/issues/2), then [hookify#3](https://github.com/babarot/hookify/issues/3)',
+  )
+})
+
 test('what is not a reference stays text', () => {
   expect(linkifyRefs('Step#1 no#2 v#3 123#4 a&#123; #12abc #1-2 color: #fff', REPO)).toBe(
     'Step#1 no#2 v#3 123#4 a&#123; #12abc #1-2 color: #fff',

@@ -13,6 +13,9 @@ import { forgeCache } from './forge'
 import type { Forge } from './forge'
 import { outputTexts } from './output'
 import { DEFAULTS, MAX_FILE_HREFS, beforePaths, fileHrefs, transform, webHrefs } from './pipeline'
+import { bareRefNames } from './refs'
+import type { LinkifyOptions } from './refs'
+import { resolveOwners } from './resolve'
 import { escapeLabel, probes, rewrite, rootOf, walk } from './paths'
 import type { Ctx, Entry, Kind, Lister, Mode, Prefs } from './paths'
 import { DEFAULT_CLICKS, pathOfFileHref, pressPlan } from './press'
@@ -448,8 +451,12 @@ export const register: Register = (on, options) => {
       const forge = await forgeOfSession($)
       const ctx = await ctxOf($)
       const isCommit = await commitCheck($, findShas(text), forge)
+      // Bare `name#N` refs resolve their owner from evidence (transcript, sibling checkout,
+      // GitHub) before the refs stage; an unresolved name stays text, never a guessed URL.
+      const refOwners = await resolveOwners($, bareRefNames(text), forge)
+      const refOptions: LinkifyOptions = { repoRefs: true, ownerOf: name => refOwners.get(name) }
       if (prefs.mode !== 'off') await lookUp($, probes(beforePaths(text, forge, isCommit), ctx, prefs), await $.clock.now(), ctx)
-      out = transform(text, forge, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined, isCommit)
+      out = transform(text, forge, ctx, prefs, abs => cache.get(abs)?.kind ?? undefined, isCommit, refOptions)
       // Only the fullscreen terminal reports plain clicks; elsewhere the surface follows file:// itself.
       const ours = e.surface === 'terminal' && e.viewport?.isFullscreen !== false && (await revealable($))
       // Only file links the path stage made from a verified path are pressable: a file:// link the

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a bare `name#123` reference no longer links to a guessed sibling of the session
+  repository's owner (`X-Pose#43` in a haiggoh session linked `github.com/haiggoh/X-Pose` → 404).
+  The owner now comes from evidence, first hit wins: an `owner/name` written elsewhere in the same
+  reply, the session transcript's `owner/name` mentions, a checkout beside the working directory,
+  the owner's GitHub repository list, then a GitHub repository search (one exact-name match only).
+  A name nothing answers stays plain text — never a guessed URL. `owner/repo#123` was and stays
+  exact. Sources are cached per session and every lookup is fail-open and time-bounded, so a slow
+  read never holds a reply's drawing. `hooks/resolve.ts` is new; `refs.ts`/`pipeline.ts` thread a
+  `LinkifyOptions.ownerOf` through; without `ownerOf` the old sibling guess still stands
+  (back-compat, pinned by the existing tests).
+- Tests: same-reply owner resolution, `ownerOf` hit and miss, ambiguous-name handling. Mutation-checked:
+  dropping the in-text map turned the same-reply case red; restoring the fallback guess reproduced the
+  404 (`haiggoh/hookify/issues/7128`) and turned the miss case red.
+
 ## 0.1.7 — 2026-12-14
 
 - Fix: the `↗ <sha>` rows under a `git` Bash call no longer list what git printed unchecked. Each printed SHA

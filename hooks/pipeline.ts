@@ -7,6 +7,7 @@ import type { Forge } from './forge'
 import type { Ctx, Look, Prefs } from './paths'
 import { DEFAULT_PREFS, rewrite } from './paths'
 import { linkifyRefs } from './refs'
+import type { LinkifyOptions } from './refs'
 import { linkifyShas } from './shas'
 
 /** Past this many characters a rewritten reply is drawn as written (baselane's MAX_MARKDOWN). */
@@ -23,13 +24,13 @@ export const DEFAULTS: Prefs = { ...DEFAULT_PREFS, mode: 'file' }
 const FILE_LINK = /\]\((file:\/\/[^)\s]+)\)/g
 
 /** The reply after the refs and SHA stages: what the path stage scans (and the hook probes). `isCommit` as in linkifyShas. */
-export function beforePaths(text: string, forge: Forge | undefined, isCommit?: (sha: string) => boolean): string {
-  return linkifyShas(linkifyRefs(text, forge), forge, isCommit)
+export function beforePaths(text: string, forge: Forge | undefined, isCommit?: (sha: string) => boolean, refOptions?: LinkifyOptions): string {
+  return linkifyShas(linkifyRefs(text, forge, refOptions), forge, isCommit)
 }
 
 /** The reply with every stage's links, or the reply as written when the result passes MAX_MARKDOWN. */
-export function transform(text: string, forge: Forge | undefined, ctx: Ctx, prefs: Prefs, look: Look, isCommit?: (sha: string) => boolean): string {
-  const out = rewrite(beforePaths(text, forge, isCommit), ctx, prefs, look)
+export function transform(text: string, forge: Forge | undefined, ctx: Ctx, prefs: Prefs, look: Look, isCommit?: (sha: string) => boolean, refOptions?: LinkifyOptions): string {
+  const out = rewrite(beforePaths(text, forge, isCommit, refOptions), ctx, prefs, look)
   return out.length > MAX_MARKDOWN ? text : out
 }
 
