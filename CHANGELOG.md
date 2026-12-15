@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 — 2026-12-15
 
 - Fix: a bare `name#123` reference no longer links to a guessed sibling of the session
   repository's owner (`X-Pose#43` in a haiggoh session linked `github.com/haiggoh/X-Pose` → 404).
